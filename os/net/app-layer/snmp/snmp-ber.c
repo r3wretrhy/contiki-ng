@@ -290,15 +290,11 @@ snmp_ber_decode_unsigned_integer(snmp_packet_t *snmp_packet, uint8_t expected_ty
     return 0;
   }
 
-  if(len > 4) {
+  if(len == 0 || len > 4 || len > snmp_packet->used) {
     /*
      * Sanity check
-     * It will not fit in the uint32_t
+     * Empty, does not fit in uint32_t, or exceeds remaining packet bytes
      */
-    return 0;
-  }
-
-  if(snmp_packet->used == 0) {
     return 0;
   }
 
@@ -443,11 +439,11 @@ snmp_ber_decode_oid(snmp_packet_t *snmp_packet, snmp_oid_t *oid)
     return 0;
   }
 
-  buf_end = snmp_packet->in + len;
-
-  if(snmp_packet->used == 0) {
+  if(len == 0 || len > snmp_packet->used) {
     return 0;
   }
+
+  buf_end = snmp_packet->in + len;
 
   snmp_packet->used--;
   first = div(*snmp_packet->in++, 40);
@@ -462,22 +458,30 @@ snmp_ber_decode_oid(snmp_packet_t *snmp_packet, snmp_oid_t *oid)
       return 0;
     }
 
-    if(snmp_packet->used == 0) {
-      return 0;
-    }
-    oid->data[oid->length] = (uint32_t)(*snmp_packet->in & 0x7F);
-    for(j = 0; j < 4; j++) {
-      snmp_packet->used--;
-      if((*snmp_packet->in++ & 0x80) == 0) {
-        break;
-      }
+    oid->data[oid->length] = 0;
+    for(j = 0; j < 5; j++) {
+      uint8_t byte;
 
-      if(snmp_packet->used == 0) {
+      if(snmp_packet->in == buf_end) {
         return 0;
       }
 
-      oid->data[oid->length] <<= 7;
-      oid->data[oid->length] |= (*snmp_packet->in & 0x7F);
+      byte = *snmp_packet->in++;
+      snmp_packet->used--;
+
+      if(j == 4 && (oid->data[oid->length] & 0xFE000000U)) {
+        return 0;
+      }
+
+      oid->data[oid->length] = (oid->data[oid->length] << 7) | (byte & 0x7F);
+
+      if((byte & 0x80) == 0) {
+        break;
+      }
+
+      if(j == 4) {
+        return 0;
+      }
     }
 
     oid->length++;
